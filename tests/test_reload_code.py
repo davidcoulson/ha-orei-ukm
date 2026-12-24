@@ -4,8 +4,12 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.loader import DATA_INTEGRATIONS
 
 from custom_components.orei_ukm import _CODE_VERSION, _clear_marketplace_restart
 from custom_components.orei_ukm.const import DOMAIN
@@ -29,6 +33,24 @@ async def test_reload_code_replaces_the_modules(hass, setup_switch):
         DOMAIN, "send_command", {"config_entry_id": entry.entry_id, "command": "Status"},
         blocking=True, return_response=True)
     assert response == {"reply": "Status:\r\nBaud 9600\r\nNA"}
+
+
+async def test_reload_code_replaces_the_integration_record(hass, setup_switch):
+    old = hass.data[DATA_INTEGRATIONS][DOMAIN]
+    await hass.services.async_call(DOMAIN, "reload_code", {}, blocking=True)
+    assert hass.data[DATA_INTEGRATIONS][DOMAIN] is not old
+
+
+async def test_reload_code_refuses_when_the_rescan_drops_the_domain(hass, setup_switch, monkeypatch):
+    async def none_found(hass):
+        return {}
+
+    monkeypatch.setattr("custom_components.orei_ukm.async_get_custom_components", none_found)
+    old = sys.modules[PACKAGE]
+    with pytest.raises(HomeAssistantError, match="was not reloaded"):
+        await hass.services.async_call(DOMAIN, "reload_code", {}, blocking=True)
+    assert sys.modules[PACKAGE] is old
+    assert setup_switch.state is ConfigEntryState.LOADED
 
 
 async def test_reload_clears_only_the_running_versions_restart_repair(hass, monkeypatch) -> None:
